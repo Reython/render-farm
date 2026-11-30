@@ -1,5 +1,5 @@
 // usage: node scripts/stills.mjs <outPrefix> <frame,frame,...> [scale]
-// Renders stills of the EgyptShort composition (Linux/VM route: swangle + the extracted Chrome).
+// Renders stills of the RengokuShort composition (Linux/VM route: swangle + the extracted Chrome).
 import fs from "node:fs";
 if (process.env.REMOTION_TMP) { fs.mkdirSync(process.env.REMOTION_TMP, { recursive: true }); process.env.TEMP = process.env.TMP = process.env.REMOTION_TMP; }
 import { bundle } from "@remotion/bundler";
@@ -10,7 +10,7 @@ const browserExecutable = process.env.BROWSER_EXE;
 const chromiumOptions = { gl: process.env.GL || "swangle" };
 const inputProps = process.env.POSTJSON ? JSON.parse(process.env.POSTJSON) : undefined;
 const serveUrl = await bundle({ entryPoint: path.resolve("src/index.ts"), publicDir: path.resolve("public") });
-const composition = await selectComposition({ serveUrl, id: "EgyptShort", browserExecutable, chromiumOptions, inputProps });
+const composition = await selectComposition({ serveUrl, id: "RengokuShort", browserExecutable, chromiumOptions, inputProps });
 const onBrowserLog = (l) => { if (true) console.log(`[${l.type}]`, l.text.slice(0, 300)); };
 for (const f of frames.split(",").map(Number)) {
   const t0 = Date.now();
