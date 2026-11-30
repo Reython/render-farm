@@ -100,7 +100,7 @@ export const fxHalftone = (p: Pen, kind: number, u: number) => {
   g.fillStyle = "#FFFFFF"; g.globalAlpha = 0.14;
   for (let y = 0; y < 1024; y += 22) for (let x = 0; x < 1024; x += 22) {
     const d = Math.hypot(x - 512, y - 512) / 724;
-    g.beginPath(); g.arc(x, y, 7 * (1 - d), 0, 7); g.fill();
+    g.beginPath(); g.arc(x, y, Math.max(0, 7 * (1 - d)), 0, 7); g.fill();
   }
   g.globalAlpha = 1;
   // panel border
