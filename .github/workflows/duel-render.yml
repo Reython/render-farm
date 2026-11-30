@@ -1,0 +1,120 @@
+name: duel-render
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Which job(s) to run"
+        required: true
+        default: "stills"
+        type: choice
+        options:
+          - stills
+          - render
+          - both
+
+jobs:
+  stills:
+    if: inputs.job == 'stills' || inputs.job == 'both'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Chrome headless-shell libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
+            libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
+            libasound2t64 libpango-1.0-0 libcairo2
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Ensure Remotion headless Chrome
+        run: npx remotion browser ensure
+
+      - name: Sanity — DuelShort composition is listed
+        run: npx remotion compositions src/index.ts | grep DuelShort
+
+      - name: Render the 16 probe stills (0.5 scale, subtitles off)
+        run: |
+          mkdir -p out/stills
+          for f in 30 170 300 450 600 700 900 1020 1170 1290 1400 1500 1700 1830 1960 2005; do
+            echo "=== still frame $f ==="
+            npx remotion still src/index.ts DuelShort "out/stills/still-${f}.png" \
+              --frame="$f" --scale=0.5 --props='{"subs":false}' --gl=swangle
+          done
+          ls -la out/stills
+
+      - name: Upload stills artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: duel-stills
+          path: out/stills/*.png
+          if-no-files-found: error
+
+  render:
+    if: inputs.job == 'render' || inputs.job == 'both'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - { i: 0, a: 0,    b: 413  }
+          - { i: 1, a: 414,  b: 833  }
+          - { i: 2, a: 834,  b: 1199 }
+          - { i: 3, a: 1200, b: 1619 }
+          - { i: 4, a: 1620, b: 2009 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Chrome headless-shell libraries (and ffmpeg for the verify step)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
+            libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
+            libasound2t64 libpango-1.0-0 libcairo2 ffmpeg
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Ensure Remotion headless Chrome
+        run: npx remotion browser ensure
+
+      - name: Render chunk ${{ matrix.i }} (frames ${{ matrix.a }}-${{ matrix.b }})
+        run: |
+          npx remotion render src/index.ts DuelShort "out/part${{ matrix.i }}.mp4" \
+            --frames=${{ matrix.a }}-${{ matrix.b }} \
+            --codec h264 --crf 23 --concurrency 4 --gl=swangle
+
+      - name: Verify chunk frame count
+        run: |
+          OUT="out/part${{ matrix.i }}.mp4"
+          WANT=$(( ${{ matrix.b }} - ${{ matrix.a }} + 1 ))
+          GOT="$(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of default=noprint_wrappers=1:nokey=1 "$OUT")"
+          GOT="$(echo "$GOT" | tr -d '[:space:]')"
+          echo "frames: got=$GOT want=$WANT ($OUT)"
+          if [ "$GOT" -ne "$WANT" ]; then
+            echo "::error::chunk $OUT has $GOT frames, expected $WANT"
+            exit 1
+          fi
+
+      - name: Upload chunk artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: duel-part-${{ matrix.i }}-${{ matrix.a }}-${{ matrix.b }}
+          path: out/part${{ matrix.i }}.mp4
+          if-no-files-found: error
