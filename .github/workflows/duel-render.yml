@@ -47,7 +47,7 @@ jobs:
           for f in 30 170 300 450 600 700 900 1020 1170 1290 1400 1500 1700 1830 1960 2005; do
             echo "=== still frame $f ==="
             npx remotion still src/index.ts DuelShort "out/stills/still-${f}.png" \
-              --frame="$f" --scale=0.5 --props='{"subs":false}' --gl=swangle
+              --frame="$f" --scale=0.5 --props='{"subs":false}' --gl=swangle --timeout=180000
           done
           ls -la out/stills
 
@@ -97,7 +97,7 @@ jobs:
         run: |
           npx remotion render src/index.ts DuelShort "out/part${{ matrix.i }}.mp4" \
             --frames=${{ matrix.a }}-${{ matrix.b }} \
-            --codec h264 --crf 23 --concurrency 4 --gl=swangle
+            --codec h264 --crf 23 --concurrency 4 --gl=swangle --timeout=180000
 
       - name: Verify chunk frame count
         run: |
