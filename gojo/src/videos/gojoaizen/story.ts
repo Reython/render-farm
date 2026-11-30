@@ -171,7 +171,10 @@ const A_HEAD: V3 = [AX, 1.95, 0];
 const FLAT: Shot = { pos: [0, 2.0, 8.0], look: MID, fov: 40 };
 
 export const CAMS: Record<number, Key[]> = {
-  1: [{ f: 0, s: (f) => dolly([0, 2.35, 12.0], MID, pushK(f, 0, 0.002), { fov: 46 }) }],
+  // z 12.0 -> 15.5 (fix): at 12.0 the portrait half-width at the fighters' plane is ~2.78 m, so both
+  // fighters (bodies spanning |x| 3.03-3.37) fell entirely outside the title/loop framing; 15.5 puts
+  // the half-width at ~3.6 m and both fully in frame, as Doc 3's frame-15 QA expects.
+  1: [{ f: 0, s: (f) => dolly([0, 2.35, 15.5], MID, pushK(f, 0, 0.002), { fov: 46 }) }],
   2: [{ f: 60, cut: true, s: (f) => dolly([0, 2.1, 9.4], MID, pushK(f, 60, 0.0018, 0.006, 26), { fov: 42, roll: -0.03 }) }],
   3: [{ f: 120, cut: true, s: () => FLAT }],
   4: [{ f: 150, cut: true, s: (f) => dolly([GX - 1.6, 2.1, 6.2], G_HEAD, pushK(f, 150, 0.0028), { fov: 38 }) }],
@@ -230,7 +233,7 @@ export const CAMS: Record<number, Key[]> = {
         return { pos: [0.6 - 0.6 * u, 2.2 + 2.0 * u, 5.6 + 6.0 * u], look: [0, 1.85 - 0.1 * u, 0], fov: 38 + 8 * u, roll: 0.03 - 0.03 * u };
       } }],
   // shot 34 is shot 1's push run backwards, so frame 2009 lands on shot 1's frame-0 framing
-  34: [{ f: 1950, cut: true, s: (f) => dolly([0, 2.35, 12.0], MID, Math.exp(-0.002 * (59 - (f - 1950))), { fov: 46 }) }],
+  34: [{ f: 1950, cut: true, s: (f) => dolly([0, 2.35, 15.5], MID, Math.exp(-0.002 * (59 - (f - 1950))), { fov: 46 }) }],
 };
 
 export const camAt = (f: number): Cam => run(CAMS[shotAt(f).id], f);

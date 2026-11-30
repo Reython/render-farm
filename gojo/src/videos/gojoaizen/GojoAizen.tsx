@@ -1,14 +1,18 @@
 // "Gojo vs Aizen": a 67 s power-scaling matchup in the flat-characters-in-a-3D-toon-world style.
-// Post chain, same order as Bridge.tsx:
-//   InkPass (world ink, its own pass) -> lens blur pre + main -> [bloom + NEUTRAL tone mapping + grade] -> MSAA 4.
+// Post chain, same order as the Egypt Bridge.tsx:
+//   scene -> HalfFloat RT (with depth texture) -> InkPass (world ink, in place) -> lens blur pre + main
+//   (two EffectPasses) -> one EffectPass [bloom + NEUTRAL tone mapping + grade] -> screen.
+// The chain is driven BY HAND in a priority useFrame: @react-three/postprocessing's <EffectComposer>
+// renders NOTHING under SwiftShader (GL=swangle — this machine and the GitHub farm), which left every
+// frame black except the DOM subtitles. The Egypt project hit the same wall and went manual; so do we.
+// (No MSAA on the scene RT — the manual chain follows the Egypt setup; ink + DOF carry the edges.)
 // Place and state changes crossfade by stacking a second canvas for the fade frames; two 3-frame white flashes.
 import React, { useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { AbsoluteFill, useCurrentFrame } from "remotion";
 import { ThreeCanvas } from "@remotion/three";
-import { useThree } from "@react-three/fiber";
-import { EffectComposer } from "@react-three/postprocessing";
-import { BlendFunction, BloomEffect, ToneMappingEffect, ToneMappingMode } from "postprocessing";
+import { useFrame, useThree } from "@react-three/fiber";
+import { BlendFunction, BloomEffect, EffectPass, ToneMappingEffect, ToneMappingMode } from "postprocessing";
 import { InkPass, noInkFallback, NOINK } from "../../ink";
 import { LensBlur } from "../../lensblur";
 import { GradeEffect } from "../../grade";
@@ -60,26 +64,70 @@ const Inner: React.FC<{ id: number }> = ({ id }) => {
     }),
     [scene, cam],
   );
-  useEffect(() => () => post.ink.dispose(), [post]);
+  // manual post chain (see header): scene RT + two ping-pong RTs, passes driven in the useFrame below
+  const chain = useMemo(() => {
+    const rt = new THREE.WebGLRenderTarget(1080, 1920, { type: THREE.HalfFloatType });
+    rt.depthTexture = new THREE.DepthTexture(1080, 1920);
+    const rtA = new THREE.WebGLRenderTarget(1080, 1920, { type: THREE.HalfFloatType });
+    const rtB = new THREE.WebGLRenderTarget(1080, 1920, { type: THREE.HalfFloatType });
+    const lensPre = new EffectPass(cam, post.lens.pre);
+    const lensMain = new EffectPass(cam, post.lens.main);
+    const fin = new EffectPass(cam, post.bloom, post.tone, post.grade);
+    fin.renderToScreen = true;
+    lensPre.setDepthTexture(rt.depthTexture as THREE.DepthTexture);
+    lensMain.setDepthTexture(rt.depthTexture as THREE.DepthTexture);
+    return { rt, rtA, rtB, lensPre, lensMain, fin, w: 0, h: 0, init: false };
+  }, [cam, post]);
+  useEffect(
+    () => () => {
+      post.ink.dispose();
+      post.lens.dispose();
+      chain.lensPre.dispose();
+      chain.lensMain.dispose();
+      chain.fin.dispose();
+      chain.rt.depthTexture?.dispose();
+      chain.rt.dispose();
+      chain.rtA.dispose();
+      chain.rtB.dispose();
+    },
+    [post, chain],
+  );
 
   // cards, effects and blobs live on layer NOINK, which a camera does not see by default
   useEffect(() => {
     cam.layers.enable(NOINK);
   }, [cam]);
 
-  const chain = useMemo(
-    () => (
-      <EffectComposer multisampling={4}>
-        <primitive object={post.ink} dispose={null} />
-        <primitive object={post.lens.pre} dispose={null} />
-        <primitive object={post.lens.main} dispose={null} />
-        <primitive object={post.bloom} dispose={null} />
-        <primitive object={post.tone} dispose={null} />
-        <primitive object={post.grade} dispose={null} />
-      </EffectComposer>
-    ),
-    [post],
-  );
+  useFrame(({ gl }) => {
+    const size = new THREE.Vector2();
+    gl.getDrawingBufferSize(size);
+    if (chain.w !== size.x || chain.h !== size.y) {
+      chain.w = size.x;
+      chain.h = size.y;
+      chain.rt.setSize(size.x, size.y);
+      chain.rtA.setSize(size.x, size.y);
+      chain.rtB.setSize(size.x, size.y);
+      post.ink.setSize(size.x, size.y);
+      chain.lensPre.setSize(size.x, size.y);
+      chain.lensMain.setSize(size.x, size.y);
+      chain.fin.setSize(size.x, size.y);
+    }
+    if (!chain.init) {
+      chain.init = true;
+      // the composer's addPass() normally does this; driven by hand it is on us — without it an
+      // EffectPass draws nothing at all (its material is never updated, the effects never allocate)
+      chain.lensPre.initialize(gl, true, THREE.HalfFloatType);
+      chain.lensMain.initialize(gl, true, THREE.HalfFloatType);
+      chain.fin.initialize(gl, true, THREE.HalfFloatType);
+    }
+    gl.setRenderTarget(chain.rt);
+    gl.render(scene, cam);
+    post.ink.setDepthTexture(chain.rt.depthTexture as THREE.DepthTexture);
+    post.ink.render(gl, chain.rt);
+    chain.lensPre.render(gl, chain.rt, chain.rtA);
+    chain.lensMain.render(gl, chain.rtA, chain.rtB);
+    chain.fin.render(gl, chain.rtB, chain.rtA);
+  }, 1);
 
   // ---- camera, driven from story.ts (fix 2b: no <perspectiveCamera> element) ----
   const c = camAt(f);
@@ -114,12 +162,7 @@ const Inner: React.FC<{ id: number }> = ({ id }) => {
   // shot 24 desaturates one stop in a single frame, just before the domain opens
   post.grade.amount = f >= 1332 && f < 1380 ? GRADE_AMOUNT[shot.light] * 0.55 : GRADE_AMOUNT[shot.light];
 
-  return (
-    <>
-      <primitive object={arena.root} dispose={null} />
-      {chain}
-    </>
-  );
+  return <primitive object={arena.root} dispose={null} />;
 };
 
 const ShotView: React.FC<{ id: number; alpha: number }> = ({ id, alpha }) => (
