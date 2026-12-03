@@ -13,15 +13,21 @@ OUT = os.path.join(HERE, "out")
 os.makedirs(OUT, exist_ok=True)
 
 
-def req(method, path, body=None, timeout=120):
-    r = urllib.request.Request(BASE + path, method=method)
-    r.add_header("Authorization", "Bearer " + KEY)
-    r.add_header("Content-Type", "application/json")
-    # Cloudflare rejects the default Python-urllib UA (403 error 1010 class);
-    # present as the standard OpenAI Python client instead.
-    r.add_header("User-Agent", "OpenAI/Python 1.55.0")
-    data = json.dumps(body).encode() if body is not None else None
-    with urllib.request.urlopen(r, data=data, timeout=timeout) as resp:
+def headers():
+    return {
+        "Authorization": "Bearer " + KEY,
+        "Content-Type": "application/json",
+        # Cloudflare rejects the default Python-urllib UA (403 error 1010 class);
+        # present as the standard OpenAI Python client instead.
+        "User-Agent": "OpenAI/Python 1.55.0",
+    }
+
+
+def get_models():
+    r = urllib.request.Request(BASE + "/models", method="GET")
+    for k, v in headers().items():
+        r.add_header(k, v)
+    with urllib.request.urlopen(r, timeout=60) as resp:
         return json.loads(resp.read().decode())
 
 
@@ -39,12 +45,61 @@ def glm_score(mid):
     return (ver, sub, -penalty)
 
 
+def chat_stream(model, prompt, extra):
+    """Streamed chat completion. Returns (content, reasoning, usage).
+    Writes partial output to out/ as it arrives so a mid-stream failure
+    still leaves usable material for the artifact upload."""
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 60000,
+        "stream": True,
+    }
+    body.update(extra)
+    r = urllib.request.Request(BASE + "/chat/completions", method="POST")
+    for k, v in headers().items():
+        r.add_header(k, v)
+    data = json.dumps(body).encode()
+    content_parts = []
+    reasoning_parts = []
+    usage = None
+    partial_path = os.path.join(OUT, "glm_reply.partial.md")
+    with urllib.request.urlopen(r, data=data, timeout=1800) as resp:
+        for raw in resp:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                break
+            try:
+                obj = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            if obj.get("usage"):
+                usage = obj["usage"]
+            choices = obj.get("choices") or []
+            if not choices:
+                continue
+            delta = choices[0].get("delta") or {}
+            c = delta.get("content")
+            if c:
+                content_parts.append(c)
+            rc = delta.get("reasoning_content") or delta.get("reasoning")
+            if rc:
+                reasoning_parts.append(rc)
+            if len(content_parts) % 50 == 0 and content_parts:
+                with open(partial_path, "w") as f:
+                    f.write("".join(content_parts))
+    return "".join(content_parts), "".join(reasoning_parts), usage
+
+
 def main():
     if not KEY:
         print("NICEAI_KEY env missing", flush=True)
         sys.exit(2)
 
-    models = req("GET", "/models", timeout=60)
+    models = get_models()
     with open(os.path.join(OUT, "models.json"), "w") as f:
         json.dump(models, f, indent=1)
     ids = [d.get("id", "") for d in models.get("data", [])]
@@ -67,23 +122,20 @@ def main():
         prompt = f.read()
     print("PROMPT CHARS:", len(prompt), flush=True)
 
-    base_body = {
-        "model": model,
-        "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": 60000,
-        "stream": False,
-    }
+    # Non-streamed calls died with HTTP 524 (Cloudflare proxy timeout while
+    # the model thinks silently). Streaming keeps bytes flowing.
     attempts = [
-        dict(base_body, thinking={"type": "enabled"}),
-        dict(base_body),
+        {"thinking": {"type": "enabled"}},
+        {},
     ]
-    resp = None
+    content = reasoning = None
+    usage = None
     last_err = None
-    for i, body in enumerate(attempts):
+    for i, extra in enumerate(attempts):
         try:
-            print(f"CHAT ATTEMPT {i + 1} ...", flush=True)
+            print(f"CHAT ATTEMPT {i + 1} (stream) ...", flush=True)
             t0 = time.time()
-            resp = req("POST", "/chat/completions", body=body, timeout=1500)
+            content, reasoning, usage = chat_stream(model, prompt, extra)
             print(f"CHAT OK in {time.time() - t0:.0f}s", flush=True)
             break
         except urllib.error.HTTPError as e:
@@ -92,22 +144,17 @@ def main():
         except Exception as e:  # noqa: BLE001
             last_err = repr(e)
             print("ATTEMPT FAILED:", last_err, flush=True)
-    if resp is None:
+    if content is None:
         print("ALL ATTEMPTS FAILED:", last_err, flush=True)
         sys.exit(4)
 
-    with open(os.path.join(OUT, "raw_response.json"), "w") as f:
-        json.dump(resp, f, indent=1)
-    msg = resp["choices"][0]["message"]
-    content = msg.get("content") or ""
-    reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
     with open(os.path.join(OUT, "glm_reply.md"), "w") as f:
         f.write(content)
     if reasoning:
         with open(os.path.join(OUT, "reasoning.md"), "w") as f:
             f.write(reasoning)
-    print("USAGE:", resp.get("usage"), flush=True)
-    print("CONTENT CHARS:", len(content), "REASONING CHARS:", len(reasoning), flush=True)
+    print("USAGE:", usage, flush=True)
+    print("CONTENT CHARS:", len(content), "REASONING CHARS:", len(reasoning or ""), flush=True)
     print("DONE", flush=True)
 
 
