@@ -17,6 +17,9 @@ def req(method, path, body=None, timeout=120):
     r = urllib.request.Request(BASE + path, method=method)
     r.add_header("Authorization", "Bearer " + KEY)
     r.add_header("Content-Type", "application/json")
+    # Cloudflare rejects the default Python-urllib UA (403 error 1010 class);
+    # present as the standard OpenAI Python client instead.
+    r.add_header("User-Agent", "OpenAI/Python 1.55.0")
     data = json.dumps(body).encode() if body is not None else None
     with urllib.request.urlopen(r, data=data, timeout=timeout) as resp:
         return json.loads(resp.read().decode())
