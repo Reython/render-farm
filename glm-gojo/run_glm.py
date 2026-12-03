@@ -52,10 +52,15 @@ def main():
     glms.sort(reverse=True)
     print("ALL MODELS:", len(ids), flush=True)
     print("GLM CANDIDATES:", [g[1] for g in glms], flush=True)
-    if not glms:
+    # Rey pinned the exact model on 2026-12-03: glm-5.4.
+    forced = os.environ.get("GLM_MODEL", "glm-5.4")
+    if forced in ids:
+        model = forced
+    elif glms:
+        model = glms[0][1]
+    else:
         print("No GLM model found", flush=True)
         sys.exit(3)
-    model = glms[0][1]
     print("CHOSEN MODEL:", model, flush=True)
 
     with open(os.path.join(HERE, "prompt.md")) as f:
