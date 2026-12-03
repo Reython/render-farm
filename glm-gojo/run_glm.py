@@ -63,7 +63,7 @@ def chat_stream(model, prompt, extra):
     content_parts = []
     reasoning_parts = []
     usage = None
-    partial_path = os.path.join(OUT, "glm_reply.partial.md")
+    partial_path = os.path.join(OUT, out_name + ".partial.md")
     with urllib.request.urlopen(r, data=data, timeout=1800) as resp:
         for raw in resp:
             line = raw.decode("utf-8", "replace").strip()
@@ -99,6 +99,17 @@ def main():
         print("NICEAI_KEY env missing", flush=True)
         sys.exit(2)
 
+    # Per-run job config (pushed via the connector): which prompt file to
+    # send and what to name the reply. Defaults = the original combined job.
+    job = {}
+    job_path = os.path.join(HERE, "job.json")
+    if os.path.exists(job_path):
+        with open(job_path) as f:
+            job = json.load(f)
+    prompt_file = job.get("prompt_file", "prompt.md")
+    out_name = job.get("out_name", "glm_reply")
+    print("JOB:", job, flush=True)
+
     models = get_models()
     with open(os.path.join(OUT, "models.json"), "w") as f:
         json.dump(models, f, indent=1)
@@ -107,8 +118,8 @@ def main():
     glms.sort(reverse=True)
     print("ALL MODELS:", len(ids), flush=True)
     print("GLM CANDIDATES:", [g[1] for g in glms], flush=True)
-    # Rey pinned the exact model on 2026-12-03: glm-5.4.
-    forced = os.environ.get("GLM_MODEL", "glm-5.4")
+    # Rey pinned the exact model on 2026-12-03: glm-5.4 (job.json may override).
+    forced = job.get("model") or os.environ.get("GLM_MODEL", "glm-5.4")
     if forced in ids:
         model = forced
     elif glms:
@@ -118,7 +129,7 @@ def main():
         sys.exit(3)
     print("CHOSEN MODEL:", model, flush=True)
 
-    with open(os.path.join(HERE, "prompt.md")) as f:
+    with open(os.path.join(HERE, prompt_file)) as f:
         prompt = f.read()
     print("PROMPT CHARS:", len(prompt), flush=True)
 
@@ -148,7 +159,7 @@ def main():
         print("ALL ATTEMPTS FAILED:", last_err, flush=True)
         sys.exit(4)
 
-    with open(os.path.join(OUT, "glm_reply.md"), "w") as f:
+    with open(os.path.join(OUT, out_name + ".md"), "w") as f:
         f.write(content)
     if reasoning:
         with open(os.path.join(OUT, "reasoning.md"), "w") as f:
