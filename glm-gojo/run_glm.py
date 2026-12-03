@@ -45,7 +45,7 @@ def glm_score(mid):
     return (ver, sub, -penalty)
 
 
-def chat_stream(model, prompt, extra):
+def chat_stream(model, prompt, extra, out_name):
     """Streamed chat completion. Returns (content, reasoning, usage).
     Writes partial output to out/ as it arrives so a mid-stream failure
     still leaves usable material for the artifact upload."""
@@ -146,7 +146,7 @@ def main():
         try:
             print(f"CHAT ATTEMPT {i + 1} (stream) ...", flush=True)
             t0 = time.time()
-            content, reasoning, usage = chat_stream(model, prompt, extra)
+            content, reasoning, usage = chat_stream(model, prompt, extra, out_name)
             print(f"CHAT OK in {time.time() - t0:.0f}s", flush=True)
             break
         except urllib.error.HTTPError as e:
